@@ -40,37 +40,43 @@ class BackendExtender implements ExtensionInterface
         }
 
         $cacheEntity = $this->entityFactory->get(BlackBoxCacheEntity::class);
-        $cache = $cacheEntity->findOne([
+        $filter = [
             'phone'     => $order->phone,
             'last_name' => $order->last_name,
-        ]);
+        ];
+        $cache = $cacheEntity->findOne($filter);
 
-        // Якщо кеш є – готуємо результат з нього
-        if ($cache) {
-            $payloadDecoded = json_decode($cache->payload, true);
-            if ($cache->status === 'error') {
-                $error = $payloadDecoded['error'] ?? ['code' => 0, 'message' => 'cached error'];
-                $result = [
-                    'success'   => false,
-                    'data'      => null,
-                    'error'     => $error,
-                    'cached_at' => $cache->updated_at,
-                ];
-                if (isset($payloadDecoded['request_id'])) {
-                    $result['request_id'] = $payloadDecoded['request_id'];
-                }
-            } else {
-                $result = [
-                    'success'   => $cache->status !== 'error',
-                    'data'      => $cache->status === 'found' ? $payloadDecoded : null,
-                    'error'     => null,
-                    'cached_at' => $cache->updated_at,
-                ];
+        if (!$cache) {
+            $this->updateBlackBoxOrderInfo($order);
+            $cache = $cacheEntity->findOne($filter);
+        }
+
+        // Без ключа чи без відповіді API кеш не з'являється: картка замовлення відкривається без блоку BlackBox.
+        if (!$cache) {
+            $this->design->assign('clientInfo', null);
+            $this->design->assign('blackbox_result', null);
+            return;
+        }
+
+        $payloadDecoded = json_decode($cache->payload, true);
+        if ($cache->status === 'error') {
+            $error = $payloadDecoded['error'] ?? ['code' => 0, 'message' => 'cached error'];
+            $result = [
+                'success'   => false,
+                'data'      => null,
+                'error'     => $error,
+                'cached_at' => $cache->updated_at,
+            ];
+            if (isset($payloadDecoded['request_id'])) {
+                $result['request_id'] = $payloadDecoded['request_id'];
             }
         } else {
-            // Якщо кеша немає – йдемо в API, зберігаємо і одразу повертаємо
-            $this->updateBlackBoxOrderInfo($order);
-            return $this->getBlackBoxOrderInfo($order);
+            $result = [
+                'success'   => true,
+                'data'      => $cache->status === 'found' ? $payloadDecoded : null,
+                'error'     => null,
+                'cached_at' => $cache->updated_at,
+            ];
         }
 
         // Формуємо clientInfo для зручного відображення
